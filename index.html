@@ -119,22 +119,10 @@ const tests = [
         url: "https://login.dotomi.com/match/bounce/current?networkId=41440&version=1&nuid=STABLE_USER_TOKEN&gdpr_consent=GDPR_CONSENT",
         kind: "match"
     },
-    // --- adserver.com migration probes (delivery split from Dotomi sync) ---
     {
-        name: "adserver.com · creative probe (noad.gif)",
-        url: "https://adserver.com/noad.gif",
+        name: "Dotomi · ad choices icon (s-usweb creative)",
+        url: "https://s-usweb.dotomi.com/assets/img/political-ad/icon-tr.png",
         kind: "serve"
-    },
-    {
-        name: "adserver.com · creative probe (favicon)",
-        url: "https://adserver.com/favicon.ico",
-        kind: "serve"
-    },
-    {
-        name: "adserver.com · apex redirect (fetch)",
-        url: "https://adserver.com/",
-        kind: "apex-fetch",
-        expectFinalHost: "epsilon.com"
     }
 ];
 
@@ -145,8 +133,6 @@ const counts = {
     ALLOWED_EMPTY: 0,
     HTTP_ERROR: 0,
     LIKELY_BLOCKED: 0,
-    APEX_REDIRECT_OK: 0,
-    APEX_NO_REDIRECT: 0,
     TIMEOUT: 0
 };
 
@@ -166,15 +152,13 @@ Probe URLs are high-prevalence Tracker Radar resources; some return non-image bo
 (ALLOWED_EMPTY when allowed, LIKELY_BLOCKED when list-blocked).
 </p>
 <p class="small">
-Rows marked <code>adserver.com</code> probe the owned serve-domain migration:
-creative subresources (should stay allowed under ATF if delivery-only) and an apex
-<code>fetch</code> that records whether the root redirects to <code>epsilon.com</code>
-(main-frame marketing redirect — not an ATF hard-block signal by itself).
+Row marked <code>serve</code> probes a Dotomi ad-markup asset
+(<code>s-usweb.dotomi.com</code> AdChoices icon) — delivery creative vs match/bounce.
 </p>`;
 
 function classifyRow(verdict) {
-    if (verdict === "LOADED" || verdict === "APEX_REDIRECT_OK") return "pass";
-    if (verdict === "ALLOWED_EMPTY" || verdict === "APEX_NO_REDIRECT") return "allowed";
+    if (verdict === "LOADED") return "pass";
+    if (verdict === "ALLOWED_EMPTY") return "allowed";
     return "fail";
 }
 
@@ -208,8 +192,6 @@ function updateSummary() {
         &nbsp;|&nbsp; <b>HTTP error:</b> ${counts.HTTP_ERROR}
         &nbsp;|&nbsp; <b>Likely blocked:</b> ${counts.LIKELY_BLOCKED}
         &nbsp;|&nbsp; <b>Timeout:</b> ${counts.TIMEOUT}
-        &nbsp;|&nbsp; <b>Apex → epsilon.com:</b> ${counts.APEX_REDIRECT_OK}
-        &nbsp;|&nbsp; <b>Apex no corporate redirect:</b> ${counts.APEX_NO_REDIRECT}
         <br><br>
         <b>How to read this</b><br>
         <code>LOADED</code> — request allowed; image body decoded.<br>
@@ -221,11 +203,7 @@ function updateSummary() {
         (typical Private Browsing ATF tracker block). Check Web Inspector for
         “Blocked connection to known tracker”.<br>
         <code>TIMEOUT</code> — probe did not settle within ${PIXEL_TIMEOUT_MS}ms; other
-        tests continue in parallel and are not blocked by a hanging pixel.<br>
-        <code>APEX_REDIRECT_OK</code> — apex fetch followed redirects to <code>epsilon.com</code>
-        (bare marketing redirect; not itself an ATF hard-block signal).<br>
-        <code>APEX_NO_REDIRECT</code> — apex responded without landing on <code>epsilon.com</code>
-        (e.g. 403/parked); still useful as a “domain not list-blocked” signal if timing completed.
+        tests continue in parallel and are not blocked by a hanging pixel.
     `;
 }
 
@@ -365,119 +343,10 @@ function runImageTest(test, row) {
     });
 }
 
-/**
- * Apex marketing redirect probe via fetch (follows redirects).
- * Confirms network reachability and whether the final host is epsilon.com.
- * CORS may hide body/status details; redirectCount + final URL (when exposed)
- * plus Resource Timing still distinguish allowed vs list-blocked.
- */
-function runApexFetchTest(test, row) {
-    const url = test.url + (test.url.includes("?") ? "&" : "?") + "cb=" + Date.now();
-    const start = performance.now();
-    const expectHost = test.expectFinalHost || "epsilon.com";
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PIXEL_TIMEOUT_MS);
-
-    return fetch(url, {
-        method: "GET",
-        mode: "no-cors",
-        redirect: "follow",
-        cache: "no-store",
-        signal: controller.signal
-    })
-        .then((response) => {
-            clearTimeout(timer);
-            const ms = Math.round(performance.now() - start);
-            return new Promise((resolve) => {
-                requestAnimationFrame(() => {
-                    setTimeout(() => {
-                        const entry = resourceTimingFor(url);
-                        const redirects = entry ? entry.redirectCount : null;
-                        const duration = entry ? Math.round(entry.duration) : null;
-                        const finalName = entry && entry.name ? entry.name : null;
-                        let finalHost = null;
-                        try {
-                            if (finalName)
-                                finalHost = new URL(finalName).hostname;
-                        } catch {
-                            finalHost = null;
-                        }
-
-                        const timing = entry
-                            ? `timing redirects=${redirects}, duration=${duration}ms, final=${finalName || "n/a"}, type=${response.type}, ${ms}ms`
-                            : `no resource timing, type=${response.type}, ${ms}ms`;
-
-                        // Opaque no-cors responses still mean the request was issued.
-                        // Prefer Resource Timing final URL when available (redirect hops).
-                        const landedOnCorporate = finalHost
-                            ? finalHost === expectHost || finalHost.endsWith("." + expectHost)
-                            : false;
-                        const networkOk = networkCompleted(entry)
-                            || response.type === "opaque"
-                            || response.type === "opaqueredirect";
-
-                        if (landedOnCorporate) {
-                            addResult(test.name, "APEX_REDIRECT_OK",
-                                `Apex followed redirects to ${finalHost} (corporate marketing redirect). ` +
-                                `Bare apex→corporate is not an ATF hard-block signal. ${timing}`,
-                                row);
-                        } else if (!entry && !networkOk) {
-                            addResult(test.name, "LIKELY_BLOCKED",
-                                `Fetch settled without a completed network load — possible ATF / content-blocker. ${timing}`,
-                                row);
-                        } else if (redirects !== null && redirects > 0) {
-                            addResult(test.name, "ALLOWED_EMPTY",
-                                `Apex issued ${redirects} redirect(s); final host not confirmed as ${expectHost}` +
-                                (finalHost ? ` (saw ${finalHost})` : " (opaque)") +
-                                `. Confirm in Network. Not an ATF hard-block signal by itself. ${timing}`,
-                                row);
-                        } else if (networkOk) {
-                            addResult(test.name, "APEX_NO_REDIRECT",
-                                `Apex reachable without confirmed landing on ${expectHost}` +
-                                (finalHost ? ` (final host: ${finalHost})` : "") +
-                                `. Domain was not list-blocked. ${timing}`,
-                                row);
-                        } else {
-                            addResult(test.name, "LIKELY_BLOCKED",
-                                `Fetch did not show a completed network load. ${timing}`,
-                                row);
-                        }
-                        resolve();
-                    }, 50);
-                });
-            });
-        })
-        .catch((err) => {
-            clearTimeout(timer);
-            const ms = Math.round(performance.now() - start);
-            const entry = resourceTimingFor(url);
-            const aborted = err && err.name === "AbortError";
-            if (aborted) {
-                addResult(test.name, "TIMEOUT",
-                    `Fetch did not settle within ${PIXEL_TIMEOUT_MS}ms. ${ms}ms`,
-                    row);
-            } else if (networkCompleted(entry)) {
-                addResult(test.name, "ALLOWED_EMPTY",
-                    `Fetch threw (${err}) but Resource Timing completed — not an ATF domain block. ${ms}ms`,
-                    row);
-            } else {
-                addResult(test.name, "LIKELY_BLOCKED",
-                    `Fetch failed without completed timing (${err}) — likely ATF / content-blocker. ${ms}ms`,
-                    row);
-            }
-        });
-}
-
-function runTest(test, row) {
-    if (test.kind === "apex-fetch")
-        return runApexFetchTest(test, row);
-    return runImageTest(test, row);
-}
-
 // Fire every probe in parallel so a hanging/failing pixel cannot block the page.
 Promise.allSettled(tests.map((test) => {
     const row = createPlaceholder(test.name);
-    return runTest(test, row);
+    return runImageTest(test, row);
 }));
 </script>
 
