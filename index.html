@@ -30,6 +30,13 @@ th, td {
 }
 .small { font-size: 12px; color: #666; }
 code { font-size: 12px; }
+.iframe-preview {
+    display: block;
+    margin-top: 8px;
+    border: 1px solid #ccc;
+    background: #fff;
+    max-width: 100%;
+}
 </style>
 </head>
 <body>
@@ -133,6 +140,13 @@ const tests = [
         name: "Dotomi · ad choices icon (s-usweb creative)",
         url: "https://s-usweb.dotomi.com/assets/img/political-ad/icon-tr.png",
         kind: "serve"
+    },
+    {
+        name: "Epsilon Adserver.com",
+        url: "https://usadmm.adserver.com/assets/js/ace/current/ace-preview.html?company_id=2000&c3po=1&ad_markup_key=C3PO:/AD_MARKUP-CREATIVE-YONDU-2000-81076801-f12b1af7831d9750f5f4b50df0abd3b9a4566b494e64204a3bb8adf826852a0a/1e94429a-aacc-4453-b9b8-f1447464ab75&media_size_id=55&host=iad-usadmm.dotomi.com&flashVars=&clickUrl=https%3A%2F%2Fwww.acehardware.com%2Fbrands%2FFirst-Alert&disable_ias=true&plc=tr&rwidth=970&rheight=90",
+        kind: "iframe",
+        width: 970,
+        height: 90
     }
 ];
 
@@ -164,6 +178,10 @@ Probe URLs are high-prevalence Tracker Radar resources; some return non-image bo
 <p class="small">
 Row marked <code>serve</code> probes a Dotomi ad-markup asset
 (<code>s-usweb.dotomi.com</code> AdChoices icon) — delivery creative vs match/bounce.
+</p>
+<p class="small">
+Row marked <code>iframe</code> loads an ACE HTML creative from
+<code>usadmm.adserver.com</code> in a third-party iframe (970×90).
 </p>`;
 
 function classifyRow(verdict) {
@@ -353,10 +371,126 @@ function runImageTest(test, row) {
     });
 }
 
+function verdictFromIframe(loaded, entry, ms, sizeLabel) {
+    const status = entry && typeof entry.responseStatus === "number" && entry.responseStatus > 0
+        ? entry.responseStatus
+        : null;
+    const encoded = entry ? entry.encodedBodySize : null;
+    const transfer = entry ? entry.transferSize : null;
+    const redirects = entry ? entry.redirectCount : null;
+    const duration = entry ? Math.round(entry.duration) : null;
+    const timing = entry
+        ? `timing status=${status ?? "n/a"}, redirects=${redirects}, duration=${duration}ms, encoded=${encoded}, transfer=${transfer}, ${ms}ms`
+        : `no resource timing, ${ms}ms`;
+
+    if (loaded) {
+        return {
+            verdict: "LOADED",
+            detail: `Iframe load event (${sizeLabel}); ${timing}`
+        };
+    }
+
+    if (status !== null && status >= 200 && status < 400) {
+        return {
+            verdict: "ALLOWED_EMPTY",
+            detail: `HTTP ${status} without iframe load event — network allowed. ${timing}`
+        };
+    }
+
+    if (status !== null && status >= 400) {
+        return {
+            verdict: "HTTP_ERROR",
+            detail: `HTTP ${status}. ${timing}`
+        };
+    }
+
+    if (networkCompleted(entry)) {
+        return {
+            verdict: "ALLOWED_EMPTY",
+            detail: `No iframe load event but network completed — not an ATF domain block. ${timing}`
+        };
+    }
+
+    return {
+        verdict: "LIKELY_BLOCKED",
+        detail: `Iframe did not load and no completed resource timing — likely content-blocker / ATF. ${timing}`
+    };
+}
+
+function runIframeTest(test, row) {
+    const url = test.url + (test.url.includes("?") ? "&" : "?") + "cb=" + Date.now();
+    const width = test.width || 970;
+    const height = test.height || 90;
+    const sizeLabel = `${width}×${height}`;
+    const start = performance.now();
+
+    return new Promise((resolve) => {
+        let settled = false;
+        const iframe = document.createElement("iframe");
+        iframe.className = "iframe-preview";
+        iframe.width = String(width);
+        iframe.height = String(height);
+        iframe.setAttribute("scrolling", "no");
+        iframe.setAttribute("frameborder", "0");
+        iframe.title = test.name;
+
+        const finish = (loaded) => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            iframe.onload = null;
+            requestAnimationFrame(() => {
+                setTimeout(() => {
+                    const ms = Math.round(performance.now() - start);
+                    const entry = resourceTimingFor(url);
+                    const { verdict, detail } = verdictFromIframe(loaded, entry, ms, sizeLabel);
+                    addResult(test.name, verdict,
+                        `${detail}<br><span class="small"><code>usadmm.adserver.com</code> ACE HTML</span>`,
+                        row);
+                    iframe.style.position = "";
+                    iframe.style.left = "";
+                    row.querySelector("td:last-child").appendChild(iframe);
+                    resolve();
+                }, 50);
+            });
+        };
+
+        const timer = setTimeout(() => {
+            if (settled)
+                return;
+            settled = true;
+            iframe.onload = null;
+            const ms = Math.round(performance.now() - start);
+            const entry = resourceTimingFor(url);
+            const { verdict, detail } = networkCompleted(entry)
+                ? verdictFromIframe(false, entry, ms, sizeLabel)
+                : {
+                    verdict: "TIMEOUT",
+                    detail: `Iframe probe did not settle within ${PIXEL_TIMEOUT_MS}ms (${entry ? `partial timing duration=${Math.round(entry.duration)}ms` : "no resource timing"}, ${ms}ms).`
+                };
+            addResult(test.name, verdict,
+                `${detail}<br><span class="small"><code>usadmm.adserver.com</code> ACE HTML</span>`,
+                row);
+            iframe.style.position = "";
+            iframe.style.left = "";
+            row.querySelector("td:last-child").appendChild(iframe);
+            resolve();
+        }, PIXEL_TIMEOUT_MS);
+
+        iframe.onload = () => finish(true);
+        // Park offscreen while loading so a fast cache hit still records onload.
+        document.body.appendChild(iframe);
+        iframe.style.position = "absolute";
+        iframe.style.left = "-9999px";
+        iframe.src = url;
+    });
+}
+
 // Fire every probe in parallel so a hanging/failing pixel cannot block the page.
 Promise.allSettled(tests.map((test) => {
     const row = createPlaceholder(test.name);
-    return runImageTest(test, row);
+    return test.kind === "iframe" ? runIframeTest(test, row) : runImageTest(test, row);
 }));
 </script>
 
