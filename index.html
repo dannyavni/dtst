@@ -146,7 +146,16 @@ const tests = [
         url: "https://usadmm.adserver.com/assets/js/ace/current/ace-preview.html?company_id=2000&c3po=1&ad_markup_key=C3PO:/AD_MARKUP-CREATIVE-YONDU-2000-81076801-f12b1af7831d9750f5f4b50df0abd3b9a4566b494e64204a3bb8adf826852a0a/1e94429a-aacc-4453-b9b8-f1447464ab75&media_size_id=55&host=iad-usadmm.dotomi.com&flashVars=&clickUrl=https%3A%2F%2Fwww.acehardware.com%2Fbrands%2FFirst-Alert&disable_ias=true&plc=tr&rwidth=970&rheight=90",
         kind: "iframe",
         width: 970,
-        height: 90
+        height: 90,
+        hostLabel: "usadmm.adserver.com"
+    },
+    {
+        name: "Epsilon Dotomi.com",
+        url: "https://usadmm.dotomi.com/assets/js/ace/current/ace-preview.html?company_id=2000&c3po=1&ad_markup_key=C3PO:/AD_MARKUP-CREATIVE-YONDU-2000-81076801-f12b1af7831d9750f5f4b50df0abd3b9a4566b494e64204a3bb8adf826852a0a/1e94429a-aacc-4453-b9b8-f1447464ab75&media_size_id=55&host=iad-usadmm.dotomi.com&flashVars=&clickUrl=https%3A%2F%2Fwww.acehardware.com%2Fbrands%2FFirst-Alert&disable_ias=true&plc=tr&rwidth=970&rheight=90",
+        kind: "iframe",
+        width: 970,
+        height: 90,
+        hostLabel: "usadmm.dotomi.com"
     }
 ];
 
@@ -180,8 +189,8 @@ Row marked <code>serve</code> probes a Dotomi ad-markup asset
 (<code>s-usweb.dotomi.com</code> AdChoices icon) — delivery creative vs match/bounce.
 </p>
 <p class="small">
-Row marked <code>iframe</code> loads an ACE HTML creative from
-<code>usadmm.adserver.com</code> in a third-party iframe (970×90).
+Rows marked <code>iframe</code> load the same ACE HTML creative (970×90) from
+<code>usadmm.adserver.com</code> and <code>usadmm.dotomi.com</code> for serve-domain comparison.
 </p>`;
 
 function classifyRow(verdict) {
@@ -422,6 +431,7 @@ function runIframeTest(test, row) {
     const width = test.width || 970;
     const height = test.height || 90;
     const sizeLabel = `${width}×${height}`;
+    const hostLabel = test.hostLabel || "iframe";
     const start = performance.now();
 
     return new Promise((resolve) => {
@@ -446,7 +456,7 @@ function runIframeTest(test, row) {
                     const entry = resourceTimingFor(url);
                     const { verdict, detail } = verdictFromIframe(loaded, entry, ms, sizeLabel);
                     addResult(test.name, verdict,
-                        `${detail}<br><span class="small"><code>usadmm.adserver.com</code> ACE HTML</span>`,
+                        `${detail}<br><span class="small"><code>${hostLabel}</code> ACE HTML</span>`,
                         row);
                     iframe.style.position = "";
                     iframe.style.left = "";
@@ -470,7 +480,7 @@ function runIframeTest(test, row) {
                     detail: `Iframe probe did not settle within ${PIXEL_TIMEOUT_MS}ms (${entry ? `partial timing duration=${Math.round(entry.duration)}ms` : "no resource timing"}, ${ms}ms).`
                 };
             addResult(test.name, verdict,
-                `${detail}<br><span class="small"><code>usadmm.adserver.com</code> ACE HTML</span>`,
+                `${detail}<br><span class="small"><code>${hostLabel}</code> ACE HTML</span>`,
                 row);
             iframe.style.position = "";
             iframe.style.left = "";
