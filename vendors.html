@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Epsilon Partner Vendor Block Probe</title>
+<style>
+body {
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    margin: 20px;
+    max-width: 1100px;
+}
+table {
+    border-collapse: collapse;
+    width: 100%;
+}
+th, td {
+    border: 1px solid #ddd;
+    padding: 8px;
+    vertical-align: top;
+}
+.pass { background: #d4edda; }
+.allowed { background: #fff3cd; }
+.fail { background: #f8d7da; }
+.summary {
+    padding: 15px;
+    margin-bottom: 20px;
+    border-radius: 8px;
+    background: #f5f5f5;
+}
+.small { font-size: 12px; color: #666; }
+code { font-size: 12px; }
+.tag {
+    display: inline-block;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #e8e8e8;
+    color: #333;
+    margin-left: 6px;
+    vertical-align: middle;
+}
+</style>
+</head>
+<body>
+
+<h1>Epsilon Partner Vendor Block Probe</h1>
+
+<div class="summary" id="summary">Running tests…</div>
+<div id="env"></div>
+
+<table>
+<thead>
+<tr>
+<th>Vendor</th>
+<th>Verdict</th>
+<th>Details</th>
+</tr>
+</thead>
+<tbody id="results"></tbody>
+</table>
+
+<script>
+/**
+ * Same verdict model as the core ATF harness:
+ *   LOADED / ALLOWED_EMPTY / HTTP_ERROR / LIKELY_BLOCKED / TIMEOUT
+ *
+ * ATF known-tracker *network* blocking is domain/rule based. Rows hit high-
+ * prevalence Tracker Radar or industry pixel hosts for each partner where known.
+ * Corporate-only hosts may never show LIKELY_BLOCKED — that is still a useful signal.
+ */
+
+const tests = [
+    {
+        name: "Google Control",
+        url: "https://www.google.com/images/branding/googlelogo/1x/googlelogo_color_272x92dp.png",
+        kind: "control",
+        domain: "google.com"
+    },
+
+    // --- Measurement / brand safety ---
+    {
+        name: "Integral Ad Science (IAS) · Epsilon path",
+        url: "https://pixel.adsafeprotected.com/",
+        kind: "vendor",
+        domain: "adsafeprotected.com",
+        note: "IAS pixel host commonly present on Epsilon creatives"
+    },
+    {
+        name: "Integral Ad Science (IAS) · client path",
+        url: "https://fw.adsafeprotected.com/amtjs",
+        kind: "vendor",
+        domain: "adsafeprotected.com",
+        note: "Same registrable domain as Epsilon path — ATF keys on domain"
+    },
+    {
+        name: "DoubleVerify · client",
+        url: "https://tps-dn-ue1.doubleverify.com/event.jpg",
+        kind: "vendor",
+        domain: "doubleverify.com"
+    },
+    {
+        name: "DoubleVerify · both (CDN tag)",
+        url: "https://cdn.doubleverify.com/dvbm.js",
+        kind: "vendor",
+        domain: "doubleverify.com"
+    },
+
+    // --- Creative / video ---
+    {
+        name: "DoubleClick",
+        url: "https://googleads.g.doubleclick.net/pagead/images/mtad/globe.gif",
+        kind: "vendor",
+        domain: "doubleclick.net"
+    },
+    {
+        name: "Innovid",
+        url: "https://s.innovid.com/assets/favicon.ico",
+        kind: "vendor",
+        domain: "innovid.com"
+    },
+    {
+        name: "Flashtalking (Innovid)",
+        url: "https://cdn.flashtalking.com/favicon.ico",
+        kind: "vendor",
+        domain: "flashtalking.com"
+    },
+    {
+        name: "Flashtalking Integrated Reporting (Innovid)",
+        url: "https://servedby.flashtalking.com/favicon.ico",
+        kind: "vendor",
+        domain: "flashtalking.com"
+    },
+    {
+        name: "Extreme Reach",
+        url: "https://beacon.extremereach.io/favicon.ico",
+        kind: "vendor",
+        domain: "extremereach.io"
+    },
+    {
+        name: "Celtra",
+        url: "https://cdn.celtra.com/favicon.ico",
+        kind: "vendor",
+        domain: "celtra.com"
+    },
+    {
+        name: "Jivox",
+        url: "https://plugins.jivox.com/favicon.ico",
+        kind: "vendor",
+        domain: "jivox.com"
+    },
+    {
+        name: "Kargo",
+        url: "https://storage.cloud.kargo.com/ad/favicon.ico",
+        kind: "vendor",
+        domain: "kargo.com"
+    },
+    {
+        name: "A Million Ads",
+        url: "https://cdn.amillionads.com/favicon.ico",
+        kind: "vendor",
+        domain: "amillionads.com"
+    },
+    {
+        name: "Clinch",
+        url: "https://cdn.clinch.co/favicon.ico",
+        kind: "vendor",
+        domain: "clinch.co"
+    },
+    {
+        name: "Scoota",
+        url: "https://cdn.scoota.co/favicon.ico",
+        kind: "vendor",
+        domain: "scoota.co"
+    },
+
+    // --- Research / survey / panels ---
+    {
+        name: "Cint",
+        url: "https://www.cint.com/favicon.ico",
+        kind: "vendor",
+        domain: "cint.com"
+    },
+    {
+        name: "Cint · Lucid (samplicio.us)",
+        url: "https://samplicio.us/favicon.ico",
+        kind: "vendor",
+        domain: "samplicio.us",
+        note: "Lucid/Cint panel host often listed as known tracker"
+    },
+    {
+        name: "Toluna",
+        url: "https://www.toluna.com/favicon.ico",
+        kind: "vendor",
+        domain: "toluna.com"
+    },
+    {
+        name: "ResearchNow (Dynata)",
+        url: "https://www.researchnow.com/favicon.ico",
+        kind: "vendor",
+        domain: "researchnow.com"
+    },
+    {
+        name: "Upwave (formerly Survata)",
+        url: "https://www.survata.com/favicon.ico",
+        kind: "vendor",
+        domain: "survata.com"
+    },
+    {
+        name: "Disqo",
+        url: "https://www.disqo.com/favicon.ico",
+        kind: "vendor",
+        domain: "disqo.com"
+    },
+    {
+        name: "Happydemics",
+        url: "https://www.happydemics.com/favicon.ico",
+        kind: "vendor",
+        domain: "happydemics.com"
+    },
+    {
+        name: "Kantar / Millward Brown Insight Express",
+        url: "https://www.insightexpress.com/favicon.ico",
+        kind: "vendor",
+        domain: "insightexpress.com"
+    },
+    {
+        name: "ABCS Insights",
+        url: "https://www.abcsinsights.com/favicon.ico",
+        kind: "vendor",
+        domain: "abcsinsights.com"
+    },
+
+    // --- Identity / data / attribution ---
+    {
+        name: "Nielsen · imrworldwide",
+        url: "https://secure-us.imrworldwide.com/cgi-bin/m?ci=nlsnci53&cg=0&cc=1&ts=noscript",
+        kind: "vendor",
+        domain: "imrworldwide.com"
+    },
+    {
+        name: "Nielsen · exelator",
+        url: "https://loadm.exelator.com/load/",
+        kind: "vendor",
+        domain: "exelator.com"
+    },
+    {
+        name: "DemDex (Adobe)",
+        url: "https://dpm.demdex.net/id?d_cid=3",
+        kind: "vendor",
+        domain: "demdex.net"
+    },
+    {
+        name: "LiveRamp · rlcdn",
+        url: "https://id.rlcdn.com/1000.gif",
+        kind: "vendor",
+        domain: "rlcdn.com",
+        note: "iOS 27 8-club hard-block candidate"
+    },
+    {
+        name: "LiveRamp · pippio",
+        url: "https://pippio.com/api/sync",
+        kind: "vendor",
+        domain: "pippio.com",
+        note: "iOS 27 8-club hard-block candidate"
+    },
+    {
+        name: "Neustar · agkn",
+        url: "https://aa.agkn.com/adscores/g.js",
+        kind: "vendor",
+        domain: "agkn.com"
+    },
+    {
+        name: "Adara",
+        url: "https://tag.yieldoptimizer.com/ps/tags?t=i&p=123",
+        kind: "vendor",
+        domain: "yieldoptimizer.com",
+        note: "Adara Yield Optimizer tag host"
+    },
+    {
+        name: "Weborama",
+        url: "https://wcm-na.weborama.fr/favicon.ico",
+        kind: "vendor",
+        domain: "weborama.fr"
+    },
+    {
+        name: "Trade Desk · adsrvr match",
+        url: "https://match.adsrvr.org/track/cmf/generic?ttd_pid=6szhitj&ttd_tpi=1&gdpr_consent=GDPR_CONSENT",
+        kind: "vendor",
+        domain: "adsrvr.org",
+        note: "iOS 27 8-club / match path"
+    },
+    {
+        name: "Epsilon / Dotomi match",
+        url: "https://login.dotomi.com/match/bounce/current?networkId=41440&version=1&nuid=STABLE_USER_TOKEN&gdpr_consent=GDPR_CONSENT",
+        kind: "vendor",
+        domain: "dotomi.com"
+    },
+    {
+        name: "Adjust",
+        url: "https://app.adjust.com/favicon.ico",
+        kind: "vendor",
+        domain: "adjust.com"
+    },
+    {
+        name: "Rockerbox",
+        url: "https://getrockerbox.com/favicon.ico",
+        kind: "vendor",
+        domain: "getrockerbox.com"
+    },
+    {
+        name: "Attain",
+        url: "https://www.attain.com/favicon.ico",
+        kind: "vendor",
+        domain: "attain.com"
+    },
+    {
+        name: "Crossix (Adstra)",
+        url: "https://www.crossix.com/favicon.ico",
+        kind: "vendor",
+        domain: "crossix.com"
+    },
+    {
+        name: "Datafy",
+        url: "https://www.datafy.com/favicon.ico",
+        kind: "vendor",
+        domain: "datafy.com"
+    },
+    {
+        name: "XPLN",
+        url: "https://www.xpln.com/favicon.ico",
+        kind: "vendor",
+        domain: "xpln.com"
+    },
+    {
+        name: "Transmit",
+        url: "https://www.transmit.live/favicon.ico",
+        kind: "vendor",
+        domain: "transmit.live"
+    },
+
+    // --- Location / foot traffic ---
+    {
+        name: "NinthDecimal",
+        url: "https://www.ninthdecimal.com/favicon.ico",
+        kind: "vendor",
+        domain: "ninthdecimal.com"
+    },
+    {
+        name: "Placed",
+        url: "https://www.placed.com/favicon.ico",
+        kind: "vendor",
+        domain: "placed.com"
+    },
+    {
+        name: "Cuebiq",
+        url: "https://www.cuebiq.com/favicon.ico",
+        kind: "vendor",
+        domain: "cuebiq.com"
+    },
+    {
+        name: "Near (Uber Media)",
+        url: "https://near.com/favicon.ico",
+        kind: "vendor",
+        domain: "near.com"
+    },
+    {
+        name: "Arrivalist",
+        url: "https://www.arrivalist.com/favicon.ico",
+        kind: "vendor",
+        domain: "arrivalist.com"
+    },
+
+    // --- TV / CTV measurement ---
+    {
+        name: "iSpot",
+        url: "https://pt.ispot.tv/v2/TPYNEH5.gif",
+        kind: "vendor",
+        domain: "ispot.tv"
+    },
+    {
+        name: "VideoAmp",
+        url: "https://www.videoamp.com/favicon.ico",
+        kind: "vendor",
+        domain: "videoamp.com"
+    },
+    {
+        name: "Samba",
+        url: "https://tags.samba.tv/favicon.ico",
+        kind: "vendor",
+        domain: "samba.tv"
+    }
+];
+
+const PIXEL_TIMEOUT_MS = 8000;
+
+const counts = {
+    LOADED: 0,
+    ALLOWED_EMPTY: 0,
+    HTTP_ERROR: 0,
+    LIKELY_BLOCKED: 0,
+    TIMEOUT: 0
+};
+
+const results = document.getElementById("results");
+
+document.getElementById("env").innerHTML = `
+<p class="small">${navigator.userAgent}</p>
+<p class="small">
+Partner / measurement vendors Epsilon commonly works with. Compare <b>normal</b> vs
+<b>Private Browsing</b>. ATF known-tracker network blocking is default-on in Private;
+enable “Use advanced tracking and fingerprinting protection” to test in normal windows.
+</p>
+<p class="small">
+Probe URLs prefer high-prevalence Tracker Radar / industry pixel hosts. Favicon probes
+on corporate apexes are fallbacks when no public sync pixel is documented — useful to
+see whether the <em>domain</em> is network-blocked, not whether a specific product path works.
+</p>
+<p class="small">
+IAS/DV “Epsilon vs client” rows intentionally hit the same registrable domains with
+different paths: ATF blocks are domain/rule based, not integration-label based.
+</p>`;
+
+function classifyRow(verdict) {
+    if (verdict === "LOADED") return "pass";
+    if (verdict === "ALLOWED_EMPTY") return "allowed";
+    return "fail";
+}
+
+function labelFor(test) {
+    const tag = test.domain ? `<span class="tag"><code>${test.domain}</code></span>` : "";
+    return `${test.name}${tag}`;
+}
+
+function createPlaceholder(test) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+        <td>${labelFor(test)}</td>
+        <td>…</td>
+        <td class="small">pending</td>`;
+    results.appendChild(tr);
+    return tr;
+}
+
+function addResult(test, verdict, detail, row) {
+    counts[verdict] = (counts[verdict] || 0) + 1;
+    const tr = row || document.createElement("tr");
+    tr.className = classifyRow(verdict);
+    const note = test.note ? `<br><span class="small">${test.note}</span>` : "";
+    tr.innerHTML = `
+        <td>${labelFor(test)}</td>
+        <td><b>${verdict}</b></td>
+        <td>${detail}${note}</td>`;
+    if (!row)
+        results.appendChild(tr);
+    updateSummary();
+}
+
+function updateSummary() {
+    document.getElementById("summary").innerHTML = `
+        <b>Loaded:</b> ${counts.LOADED}
+        &nbsp;|&nbsp; <b>Allowed (empty/non-image):</b> ${counts.ALLOWED_EMPTY}
+        &nbsp;|&nbsp; <b>HTTP error:</b> ${counts.HTTP_ERROR}
+        &nbsp;|&nbsp; <b>Likely blocked:</b> ${counts.LIKELY_BLOCKED}
+        &nbsp;|&nbsp; <b>Timeout:</b> ${counts.TIMEOUT}
+        <br><br>
+        <b>How to read this</b><br>
+        <code>LOADED</code> — request allowed; image body decoded.<br>
+        <code>ALLOWED_EMPTY</code> — network completed (e.g. 204 / non-image) — domain
+        was <em>not</em> list-blocked.<br>
+        <code>HTTP_ERROR</code> — server 4xx/5xx when status is visible.<br>
+        <code>LIKELY_BLOCKED</code> — error with no completed Resource Timing
+        (typical Private Browsing ATF tracker block).<br>
+        <code>TIMEOUT</code> — no settle within ${PIXEL_TIMEOUT_MS}ms.
+    `;
+}
+
+function resourceTimingFor(url) {
+    const exact = performance.getEntriesByName(url, "resource");
+    if (exact.length)
+        return exact[exact.length - 1];
+
+    const hostPath = (() => {
+        try {
+            const u = new URL(url);
+            return u.origin + u.pathname;
+        } catch {
+            return url;
+        }
+    })();
+
+    const related = performance.getEntriesByType("resource")
+        .filter((e) => typeof e.name === "string" && e.name.startsWith(hostPath));
+    return related.length ? related[related.length - 1] : null;
+}
+
+function networkCompleted(entry) {
+    if (!entry)
+        return false;
+    if (entry.redirectCount > 0)
+        return true;
+    if (entry.duration > 0)
+        return true;
+    if (entry.responseEnd > entry.startTime)
+        return true;
+    return false;
+}
+
+function verdictFrom(imgResult, entry, ms) {
+    const status = entry && typeof entry.responseStatus === "number" && entry.responseStatus > 0
+        ? entry.responseStatus
+        : null;
+    const encoded = entry ? entry.encodedBodySize : null;
+    const transfer = entry ? entry.transferSize : null;
+    const redirects = entry ? entry.redirectCount : null;
+    const duration = entry ? Math.round(entry.duration) : null;
+    const timing = entry
+        ? `timing status=${status ?? "n/a"}, redirects=${redirects}, duration=${duration}ms, encoded=${encoded}, transfer=${transfer}, ${ms}ms`
+        : `no resource timing, ${ms}ms`;
+
+    if (imgResult.ok && imgResult.w > 0 && imgResult.h > 0) {
+        return {
+            verdict: "LOADED",
+            detail: `Decoded ${imgResult.w}×${imgResult.h}; ${timing}`
+        };
+    }
+
+    if (status !== null && status >= 200 && status < 400) {
+        return {
+            verdict: "ALLOWED_EMPTY",
+            detail: `HTTP ${status} with no image body — network allowed, not an ATF domain block. ${timing}`
+        };
+    }
+
+    if (status !== null && status >= 400) {
+        return {
+            verdict: "HTTP_ERROR",
+            detail: `HTTP ${status}. ${timing}`
+        };
+    }
+
+    if (!imgResult.ok && networkCompleted(entry)) {
+        return {
+            verdict: "ALLOWED_EMPTY",
+            detail: `Failed to decode but network completed — not an ATF domain block. ${timing}`
+        };
+    }
+
+    return {
+        verdict: "LIKELY_BLOCKED",
+        detail: `Error with no completed resource timing — likely content-blocker / ATF. ${timing}`
+    };
+}
+
+function runImageTest(test, row) {
+    const url = test.url + (test.url.includes("?") ? "&" : "?") + "cb=" + Date.now();
+    const start = performance.now();
+
+    return new Promise((resolve) => {
+        let settled = false;
+        const img = new Image();
+
+        const finish = (imgResult) => {
+            if (settled)
+                return;
+            settled = true;
+            clearTimeout(timer);
+            requestAnimationFrame(() => {
+                setTimeout(() => {
+                    const ms = Math.round(performance.now() - start);
+                    const entry = resourceTimingFor(url);
+                    const { verdict, detail } = verdictFrom(imgResult, entry, ms);
+                    addResult(test, verdict, detail, row);
+                    resolve();
+                }, 50);
+            });
+        };
+
+        const timer = setTimeout(() => {
+            if (settled)
+                return;
+            settled = true;
+            img.onload = img.onerror = null;
+            img.src = "";
+            const ms = Math.round(performance.now() - start);
+            const entry = resourceTimingFor(url);
+            const timing = entry
+                ? `partial timing duration=${Math.round(entry.duration)}ms`
+                : "no resource timing";
+            addResult(test, "TIMEOUT",
+                `Probe did not settle within ${PIXEL_TIMEOUT_MS}ms (${timing}, ${ms}ms).`,
+                row);
+            resolve();
+        }, PIXEL_TIMEOUT_MS);
+
+        img.onload = () => finish({
+            ok: true,
+            w: img.naturalWidth,
+            h: img.naturalHeight
+        });
+        img.onerror = () => finish({ ok: false, w: 0, h: 0 });
+        img.src = url;
+    });
+}
+
+Promise.allSettled(tests.map((test) => {
+    const row = createPlaceholder(test);
+    return runImageTest(test, row);
+}));
+</script>
+
+</body>
+</html>
